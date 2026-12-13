@@ -73,7 +73,7 @@ def plot(output_dir):
     help="Directory receiving plots and machine-readable results.",
 )
 def analyse(data_dir, output_dir):
-    """Train logistic-regression candidates and plot their decision regions."""
+    """Run logistic-regression and linear-SVM comparisons."""
     try:
         analysis.run(data_dir, output_dir)
     except (OSError, KeyError, TypeError, ValueError) as error:

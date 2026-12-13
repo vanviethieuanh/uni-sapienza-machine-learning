@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import time
 from pathlib import Path
 
 import matplotlib
@@ -15,6 +14,7 @@ import numpy as np
 import seaborn as sns
 from matplotlib.colors import ListedColormap
 
+from .algorithms import linear_svm, logistic_regression
 from .load_data import EXPECTED, load_archive
 
 REQUIRED_LAMBDAS = (0.0, 1e-3, 1e-2)
@@ -23,95 +23,30 @@ LEARNING_RATE = 0.1
 UPDATES = 1000
 LOG_EVERY = 10
 DATASETS = ("linear.npz", "xor.npz", "circles.npz")
-
-
-def _sigmoid(scores: np.ndarray) -> np.ndarray:
-    """Numerically stable logistic sigmoid."""
-    probabilities = np.empty_like(scores)
-    positive = scores >= 0
-    probabilities[positive] = 1.0 / (1.0 + np.exp(-scores[positive]))
-    exp_scores = np.exp(scores[~positive])
-    probabilities[~positive] = exp_scores / (1.0 + exp_scores)
-    return probabilities
-
-
-def _cross_entropy(y: np.ndarray, probabilities: np.ndarray) -> float:
-    epsilon = np.finfo(float).eps
-    clipped = np.clip(probabilities, epsilon, 1.0 - epsilon)
-    return float(-np.mean(y * np.log(clipped) + (1.0 - y) * np.log1p(-clipped)))
-
-
-def _metrics(
-    X: np.ndarray,
-    y: np.ndarray,
-    weights: np.ndarray,
-    bias: float,
-    penalty: float,
-) -> dict[str, float]:
-    probabilities = _sigmoid(X @ weights + bias)
-    predictions = probabilities >= 0.5
-    error = float(np.mean(predictions != y.astype(bool)))
-    cross_entropy = _cross_entropy(y, probabilities)
-    return {
-        "error": error,
-        "cross_entropy": cross_entropy,
-        "objective": cross_entropy + penalty * float(weights @ weights),
-    }
-
-
-def _train_candidate(
-    X_train: np.ndarray,
-    y_train: np.ndarray,
-    X_val: np.ndarray,
-    y_val: np.ndarray,
-    penalty: float,
-) -> tuple[np.ndarray, float, list[dict[str, float]], float]:
-    """Run exactly 1,000 full-batch gradient updates from zero initialization."""
-    weights = np.zeros(X_train.shape[1], dtype=float)
-    bias = 0.0
-    history: list[dict[str, float]] = []
-    started = time.perf_counter()
-
-    def record(update: int) -> None:
-        train = _metrics(X_train, y_train, weights, bias, penalty)
-        validation = _metrics(X_val, y_val, weights, bias, penalty)
-        history.append(
-            {
-                "update": update,
-                "train_error": train["error"],
-                "validation_error": validation["error"],
-                "train_cross_entropy": train["cross_entropy"],
-                "validation_cross_entropy": validation["cross_entropy"],
-                "train_objective": train["objective"],
-            }
-        )
-
-    record(0)
-    for update in range(1, UPDATES + 1):
-        probabilities = _sigmoid(X_train @ weights + bias)
-        residual = probabilities - y_train
-        weight_gradient = (X_train.T @ residual) / len(
-            y_train
-        ) + 2.0 * penalty * weights
-        bias_gradient = float(np.mean(residual))
-        if not np.isfinite(weight_gradient).all() or not np.isfinite(bias_gradient):
-            raise FloatingPointError(f"nonfinite gradient at update {update}")
-        weights -= LEARNING_RATE * weight_gradient
-        bias -= LEARNING_RATE * bias_gradient
-        if update % LOG_EVERY == 0:
-            record(update)
-        if not np.isfinite(weights).all() or not np.isfinite(bias):
-            raise FloatingPointError(f"nonfinite parameters at update {update}")
-
-    elapsed = time.perf_counter() - started
-    return weights, bias, history, elapsed
+SVM_C_VALUES = (0.1, 1.0, 10.0)
 
 
 def _format_lambda(value: float) -> str:
     return "0" if value == 0 else f"{value:g}"
 
 
-def _plot_grid(
+def _format_c(value: float) -> str:
+    return f"{value:g}"
+
+
+def _save_figure(fig: plt.Figure, output_path: Path) -> None:
+    """Export padded high-resolution PNG and scalable PDF versions."""
+    fig.savefig(output_path, dpi=300, bbox_inches="tight", pad_inches=0.35)
+    fig.savefig(
+        output_path.with_suffix(".pdf"),
+        format="pdf",
+        dpi=300,
+        bbox_inches="tight",
+        pad_inches=0.35,
+    )
+
+
+def _plot_logistic_grid(
     output_path: Path,
     model_runs: dict[str, list[dict[str, object]]],
     raw_data: dict[str, dict[str, np.ndarray]],
@@ -142,7 +77,9 @@ def _plot_grid(
 
         for column, run in enumerate(model_runs[name]):
             ax = axes[row, column]
-            probabilities = _sigmoid(grid @ run["weights"] + float(run["bias"]))
+            probabilities = logistic_regression.sigmoid(
+                grid @ run["weights"] + float(run["bias"])
+            )
             regions = (probabilities >= 0.5).astype(int).reshape(xx.shape)
             ax.contourf(
                 xx, yy, regions, levels=(-0.5, 0.5, 1.5), cmap=region_map, alpha=0.85
@@ -240,7 +177,127 @@ def _plot_grid(
     fig.subplots_adjust(
         left=0.09, right=0.99, top=0.94, bottom=0.09, hspace=0.82, wspace=0.2
     )
-    fig.savefig(output_path, dpi=180, bbox_inches="tight")
+    _save_figure(fig, output_path)
+    plt.close(fig)
+
+
+def _plot_svm_grid(
+    output_path: Path,
+    model_runs: dict[str, list[dict[str, object]]],
+    raw_data: dict[str, dict[str, np.ndarray]],
+    standardizers: dict[str, tuple[np.ndarray, np.ndarray]],
+) -> None:
+    """Plot SVM regions and candidate errors, without probability metrics."""
+    sns.set_theme(style="whitegrid", context="notebook")
+    fig, axes = plt.subplots(3, 3, figsize=(17, 15), squeeze=False)
+    region_map = ListedColormap(("#dbeafe", "#ffedd5"))
+    points = ("#1d4ed8", "#c2410c")
+
+    for row, name in enumerate(DATASETS):
+        raw = raw_data[name]
+        X_train, y_train = raw["X_train"], raw["y_train"]
+        mean, scale = standardizers[name]
+        x_padding = max(float(np.ptp(X_train[:, 0])) * 0.07, 0.1)
+        y_padding = max(float(np.ptp(X_train[:, 1])) * 0.07, 0.1)
+        x_limits = (
+            float(X_train[:, 0].min() - x_padding),
+            float(X_train[:, 0].max() + x_padding),
+        )
+        y_limits = (
+            float(X_train[:, 1].min() - y_padding),
+            float(X_train[:, 1].max() + y_padding),
+        )
+        xx, yy = np.meshgrid(np.linspace(*x_limits, 220), np.linspace(*y_limits, 220))
+        grid_raw = np.column_stack((xx.ravel(), yy.ravel()))
+        grid = (grid_raw - mean) / scale
+
+        for column, run in enumerate(model_runs[name]):
+            ax = axes[row, column]
+            model = run["model"]
+            predictions = model.predict(grid)
+            regions = predictions.reshape(xx.shape)
+            ax.contourf(
+                xx, yy, regions, levels=(-0.5, 0.5, 1.5), cmap=region_map, alpha=0.85
+            )
+            scores = model.decision_function(grid).reshape(xx.shape)
+            if scores.min() < 0 < scores.max():
+                ax.contour(
+                    xx, yy, scores, levels=(0,), colors="#111827", linewidths=1.5
+                )
+            sns.scatterplot(
+                x=X_train[:, 0],
+                y=X_train[:, 1],
+                hue=y_train,
+                hue_order=(0, 1),
+                palette={0: points[0], 1: points[1]},
+                s=10,
+                alpha=0.55,
+                linewidth=0,
+                legend=False,
+                ax=ax,
+            )
+            C = float(run["C"])
+            selected = bool(run["selected"])
+            ax.set_title(
+                f"C = {_format_c(C)}" + ("  •  selected" if selected else ""),
+                fontsize=11,
+                weight="bold" if selected else "normal",
+            )
+            if selected:
+                for spine in ax.spines.values():
+                    spine.set_edgecolor("#0f766e")
+                    spine.set_linewidth(2.2)
+            ax.set_xlim(x_limits)
+            ax.set_ylim(y_limits)
+            ax.set_xlabel("x1")
+            ax.set_ylabel("x2")
+            test_error = run["test_error"]
+            metric_text = (
+                f"C={_format_c(C)}" + (" (selected)" if selected else "") + "\n"
+                f"Error train/val/test: {run['train_error']:.3f} / "
+                f"{run['validation_error']:.3f} / "
+                f"{f'{test_error:.3f}*' if selected else '—'}"
+            )
+            ax.text(
+                0.5,
+                -0.25,
+                metric_text,
+                transform=ax.transAxes,
+                ha="center",
+                va="top",
+                fontsize=8.5,
+                color="#1f2937",
+                bbox={
+                    "boxstyle": "round,pad=0.35",
+                    "facecolor": "white",
+                    "edgecolor": "#cbd5e1",
+                    "alpha": 0.95,
+                },
+            )
+        axes[row, 0].annotate(
+            name.removesuffix(".npz").capitalize(),
+            xy=(-0.34, 0.5),
+            xycoords="axes fraction",
+            rotation=90,
+            ha="center",
+            va="center",
+            fontsize=12,
+            weight="bold",
+        )
+
+    fig.suptitle("Linear SVM: datasets × C", fontsize=18, weight="bold", y=0.99)
+    fig.text(
+        0.5,
+        0.965,
+        "Metrics are classification errors (not accuracies); SVM scores are not probabilities, so BCE is omitted.",
+        ha="center",
+        fontsize=9,
+        color="#475569",
+    )
+    fig.subplots_adjust(
+        left=0.09, right=0.99, top=0.94, bottom=0.09, hspace=0.82, wspace=0.2
+    )
+    _save_figure(fig, output_path)
     plt.close(fig)
 
 
@@ -251,6 +308,7 @@ def run(data_dir: Path, output_dir: Path) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     candidates: dict[str, list[dict[str, object]]] = {}
+    svm_candidates: dict[str, list[dict[str, object]]] = {}
     histories: list[dict[str, object]] = []
     raw_datasets: dict[str, dict[str, np.ndarray]] = {}
     standardizers: dict[str, tuple[np.ndarray, np.ndarray]] = {}
@@ -271,12 +329,15 @@ def run(data_dir: Path, output_dir: Path) -> None:
 
         runs: list[dict[str, object]] = []
         for penalty in LAMBDAS:
-            weights, bias, history, elapsed = _train_candidate(
+            weights, bias, history, elapsed = logistic_regression.train_candidate(
                 standardized["train"],
                 data["y_train"],
                 standardized["val"],
                 data["y_val"],
                 penalty,
+                learning_rate=LEARNING_RATE,
+                updates=UPDATES,
+                log_every=LOG_EVERY,
             )
             runs.append(
                 {
@@ -285,10 +346,10 @@ def run(data_dir: Path, output_dir: Path) -> None:
                     "bias": bias,
                     "history": history,
                     "elapsed_seconds": elapsed,
-                    "train_metrics": _metrics(
+                    "train_metrics": logistic_regression.metrics(
                         standardized["train"], data["y_train"], weights, bias, penalty
                     ),
-                    "validation_metrics": _metrics(
+                    "validation_metrics": logistic_regression.metrics(
                         standardized["val"], data["y_val"], weights, bias, penalty
                     ),
                 }
@@ -305,7 +366,7 @@ def run(data_dir: Path, output_dir: Path) -> None:
         for run in runs:
             run["selected"] = run is selected
             run["test_metrics"] = (
-                _metrics(
+                logistic_regression.metrics(
                     standardized["test"],
                     data["y_test"],
                     run["weights"],
@@ -322,8 +383,43 @@ def run(data_dir: Path, output_dir: Path) -> None:
                 )
         candidates[filename] = runs
 
-    _plot_grid(
+        # Fit all prescribed linear SVM C values; validation alone selects the candidate.
+        svm_runs: list[dict[str, object]] = []
+        for C in SVM_C_VALUES:
+            model, fit_seconds = linear_svm.fit_candidate(
+                standardized["train"], data["y_train"], C
+            )
+            svm_runs.append(
+                {
+                    "C": C,
+                    "model": model,
+                    "fit_seconds": fit_seconds,
+                    "train_error": linear_svm.classification_error(
+                        model, standardized["train"], data["y_train"]
+                    ),
+                    "validation_error": linear_svm.classification_error(
+                        model, standardized["val"], data["y_val"]
+                    ),
+                    "test_error": None,
+                }
+            )
+        selected_svm = min(
+            svm_runs,
+            key=lambda run: (run["validation_error"], float(run["C"])),
+        )
+        for run in svm_runs:
+            run["selected"] = run is selected_svm
+            if run is selected_svm:
+                run["test_error"] = linear_svm.classification_error(
+                    run["model"], standardized["test"], data["y_test"]
+                )
+        svm_candidates[filename] = svm_runs
+
+    _plot_logistic_grid(
         output_dir / "logistic_grid.png", candidates, raw_datasets, standardizers
+    )
+    _plot_svm_grid(
+        output_dir / "svm_grid.png", svm_candidates, raw_datasets, standardizers
     )
 
     result_rows: list[dict[str, object]] = []
@@ -366,9 +462,38 @@ def run(data_dir: Path, output_dir: Path) -> None:
         writer.writeheader()
         writer.writerows(histories)
 
+    svm_rows: list[dict[str, object]] = []
+    for filename, runs in svm_candidates.items():
+        dataset = filename.removesuffix(".npz")
+        for run in runs:
+            svm_rows.append(
+                {
+                    "dataset": dataset,
+                    "C": run["C"],
+                    "selected_by_validation": run["selected"],
+                    "train_error": run["train_error"],
+                    "validation_error": run["validation_error"],
+                    "test_error_selected_only": (
+                        "" if run["test_error"] is None else run["test_error"]
+                    ),
+                    "fit_seconds_library_only": run["fit_seconds"],
+                    "cross_entropy": "",
+                }
+            )
+    with (output_dir / "svm_results.csv").open(
+        "w", newline="", encoding="utf-8"
+    ) as file:
+        writer = csv.DictWriter(file, fieldnames=list(svm_rows[0]))
+        writer.writeheader()
+        writer.writerows(svm_rows)
+
     print(f"Saved decision-region grid: {output_dir / 'logistic_grid.png'}")
+    print(f"Saved decision-region PDF:  {output_dir / 'logistic_grid.pdf'}")
     print(f"Saved candidate metrics:    {output_dir / 'logistic_results.csv'}")
     print(f"Saved training history:     {output_dir / 'logistic_training_history.csv'}")
+    print(f"Saved SVM decision grid:     {output_dir / 'svm_grid.png'}")
+    print(f"Saved SVM decision PDF:      {output_dir / 'svm_grid.pdf'}")
+    print(f"Saved SVM candidate metrics: {output_dir / 'svm_results.csv'}")
     for filename, runs in candidates.items():
         selected = next(run for run in runs if run["selected"])
         test = selected["test_metrics"]
@@ -376,4 +501,11 @@ def run(data_dir: Path, output_dir: Path) -> None:
             f"{filename.removesuffix('.npz')}: selected λ={_format_lambda(float(selected['lambda']))}; "
             f"validation error={selected['validation_metrics']['error']:.4f}; "
             f"test error={test['error']:.4f}"
+        )
+    for filename, runs in svm_candidates.items():
+        selected = next(run for run in runs if run["selected"])
+        print(
+            f"{filename.removesuffix('.npz')} SVM: selected C={_format_c(float(selected['C']))}; "
+            f"validation error={selected['validation_error']:.4f}; "
+            f"test error={selected['test_error']:.4f}"
         )
