@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Regenerate this homework's fixed data and preview; no learner is implemented.
 
 Run from any directory: python src/generate_data.py [--output-dir PATH]
@@ -10,16 +9,18 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import platform
 import tempfile
+from pathlib import Path
 
 import numpy as np
 
 os.environ.setdefault("MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / "ml-homework-matplotlib"))
 os.environ.setdefault("XDG_CACHE_HOME", str(Path(tempfile.gettempdir()) / "ml-homework-cache"))
 import matplotlib
+
 matplotlib.use("Agg")
+# isort: split
 import matplotlib.pyplot as plt
 
 plt.rcParams.update({"font.family": "DejaVu Serif", "font.size": 9,
@@ -48,8 +49,6 @@ def save_archives(output_dir, archives, specification, documentation):
         }
     versions = {"python": platform.python_version(), "numpy": np.__version__,
                 "matplotlib": matplotlib.__version__}
-    if "sklearn" in globals():
-        versions["scikit_learn"] = sklearn.__version__
     manifest = {"format_version": 1, "generation": specification,
                 "generator": "generate_data.py", "versions": versions, "files": files}
     (data_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -58,7 +57,7 @@ def save_archives(output_dir, archives, specification, documentation):
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=Path, default=Path(__file__).resolve().parent.parent)
+    parser.add_argument("--output-dir", type=Path, default=Path(__file__).resolve().parents[2])
     return parser.parse_args()
 
 
@@ -158,8 +157,8 @@ seeds and software versions used for reproducibility.
 """
 
 
-def main():
-    output_dir = arguments().output_dir.resolve()
+def generate(output_dir):
+    output_dir = Path(output_dir).resolve()
     archives = make_archives()
     specification = {"kind": "synthetic_binary_classification", "seeds": SEEDS,
                      "split_sizes": SIZES, "feature_dimension": 2,
@@ -170,6 +169,21 @@ def main():
     save_archives(output_dir, archives, specification, DOCUMENTATION)
     preview(output_dir, archives)
     print(f"Generated {len(archives)} datasets and the training-data preview in {output_dir}")
+
+
+def plot_existing(output_dir):
+    output_dir = Path(output_dir).resolve()
+    archives = {}
+    for name in SEEDS:
+        path = output_dir / "data" / f"{name}.npz"
+        with np.load(path, allow_pickle=False) as archive:
+            archives[path.name] = {key: archive[key].copy() for key in archive.files}
+    preview(output_dir, archives)
+    print(f"Generated the training-data preview in {output_dir / 'assets' / 'dataset-preview.pdf'}")
+
+
+def main():
+    generate(arguments().output_dir)
 
 
 if __name__ == "__main__":

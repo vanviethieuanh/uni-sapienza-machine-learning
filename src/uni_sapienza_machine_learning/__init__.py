@@ -1,2 +1,5 @@
-def main() -> None:
-    print("Hello from uni-sapienza-machine-learning!")
+from .cli import cli
+
+
+def main():
+    cli()

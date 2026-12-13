@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Load and validate the supplied datasets. No preprocessing or training is done.
 
 Run `python src/load_data.py` to inspect all supplied files, or pass archive paths.
@@ -8,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+
 import numpy as np
 
 EXPECTED = {
@@ -57,7 +57,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archives", nargs="*", type=Path)
     args = parser.parse_args()
-    paths = args.archives or [Path(__file__).resolve().parent.parent / "data" / name for name in EXPECTED]
+    paths = args.archives or [Path(__file__).resolve().parents[2] / "data" / name for name in EXPECTED]
+    validate_paths(paths)
+
+
+def validate_paths(paths):
     for path in paths:
         data = load_archive(path)
         print(path.name)
