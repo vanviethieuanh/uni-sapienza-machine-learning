@@ -1,0 +1,1 @@
+# How do the handcrafted features change the comparison with the network? What prior information about the data is encoded in each supplied map?

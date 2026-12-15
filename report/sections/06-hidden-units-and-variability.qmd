@@ -1,0 +1,1 @@
+# Does adding hidden units improve training error, test error, or both? What does variability across initialization seeds tell you, and what does it not establish?

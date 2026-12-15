@@ -1,0 +1,1 @@
+# Which convergence conclusions from convex optimization could be justified for logistic regression under their assumptions, and why do those conclusions not automatically transfer to the full neural-network objective? In particular, do not assume that unregularized logistic regression on separable data has a finite minimizer.

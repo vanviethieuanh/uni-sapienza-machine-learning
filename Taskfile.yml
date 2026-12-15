@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+vars:
+  ARCHIVE: submission.zip
+
+tasks:
+  default:
+    desc: Package the project and experiment outputs for submission
+    cmds:
+      - |
+        set -eu
+        archive="{{.ARCHIVE}}"
+        rm -f "$archive"
+
+        set -- README.md requirements.md pyproject.toml uv.lock Taskfile.yml src data assets out
+        if [ -d report ]; then
+          set -- "$@" report
+        fi
+
+        zip -r -X "$archive" "$@" \
+          -x '*/__pycache__/*' '*.pyc' '*/.DS_Store' '.DS_Store'
+        echo "Created $archive"

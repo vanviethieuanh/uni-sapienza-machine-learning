@@ -1,0 +1,25 @@
+---
+title: "From Linear Classifiers to Learned Representations"
+subtitle: "Machine Learning Homework"
+author: "Văn Viết Hiếu Anh"
+date: "15 December 2026"
+format: pdf
+---
+
+{{< include sections/01-results-table.qmd >}}
+
+{{< include sections/02-decision-regions.qmd >}}
+
+{{< include sections/03-training-curves.qmd >}}
+
+{{< include sections/04-implementation-evidence.qmd >}}
+
+{{< include sections/05-affine-failures.qmd >}}
+
+{{< include sections/06-hidden-units-and-variability.qmd >}}
+
+{{< include sections/07-handcrafted-features.qmd >}}
+
+{{< include sections/08-noise-and-sample-sizes.qmd >}}
+
+{{< include sections/09-convergence.qmd >}}

@@ -1,0 +1,1 @@
+# How do deliberate label noise and finite validation/test sample sizes affect your interpretation? Would zero training error alone establish that a model is preferable?
