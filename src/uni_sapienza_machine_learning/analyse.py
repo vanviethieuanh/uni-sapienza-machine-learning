@@ -23,6 +23,8 @@ NETWORK_LAMBDAS = (0.0, 1e-3)
 NETWORK_SEEDS = (0, 1, 2)
 NETWORK_LEARNING_RATE = 0.05
 NONLINEAR_DATASETS = ("xor.npz", "circles.npz")
+# Predeclared from the dataset description: XOR has 10% label flips.
+TRAINING_CURVE_DATASET = "xor.npz"
 
 
 def run(data_dir: Path, output_dir: Path) -> None:
@@ -430,6 +432,18 @@ def run(data_dir: Path, output_dir: Path) -> None:
         mapped_standardizers,
         network_selections,
     )
+    curve_dataset = TRAINING_CURVE_DATASET
+    selected_logistic_curve = next(
+        run for run in candidates[curve_dataset] if run["selected"]
+    )
+    plotting._plot_training_curves(
+        output_dir / "training_curves_xor.png",
+        curve_dataset,
+        float(selected_logistic_curve["lambda"]),
+        network_selections[curve_dataset],
+        histories,
+        network_histories,
+    )
 
     result_rows: list[dict[str, object]] = []
     for filename, runs in candidates.items():
@@ -608,6 +622,10 @@ def run(data_dir: Path, output_dir: Path) -> None:
     )
     print(
         f"Saved mapped logistic history: {output_dir / 'mapped_logistic_training_history.csv'}"
+    )
+    print(f"Saved selected training curves: {output_dir / 'training_curves_xor.png'}")
+    print(
+        f"Saved selected training curve PDF: {output_dir / 'training_curves_xor.pdf'}"
     )
     for filename, runs in candidates.items():
         selected = next(run for run in runs if run["selected"])

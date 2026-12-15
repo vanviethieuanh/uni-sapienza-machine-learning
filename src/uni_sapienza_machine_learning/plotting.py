@@ -298,6 +298,155 @@ def _mean_and_sample_std(values: list[float]) -> tuple[float, float]:
     return float(np.mean(values)), float(np.std(values, ddof=1))
 
 
+def _plot_training_curves(
+    output_path: Path,
+    dataset: str,
+    logistic_lambda: float,
+    network_selection: dict[str, object] | None,
+    logistic_history: list[dict[str, object]],
+    network_history: list[dict[str, object]],
+) -> None:
+    """Plot the selected logistic and network diagnostics over training updates."""
+    dataset_name = dataset.removesuffix(".npz")
+    logistic_rows = sorted(
+        (
+            row
+            for row in logistic_history
+            if row["dataset"] == dataset_name
+            and float(row["lambda"]) == logistic_lambda
+        ),
+        key=lambda row: int(row["update"]),
+    )
+    if not logistic_rows:
+        raise ValueError(f"Missing selected logistic history for {dataset_name}")
+
+    network_rows: dict[int, list[dict[str, object]]] = {}
+    if network_selection is not None:
+        for seed in (0, 1, 2):
+            network_rows[seed] = sorted(
+                (
+                    row
+                    for row in network_history
+                    if row["dataset"] == dataset_name
+                    and int(row["hidden_width"])
+                    == int(network_selection["hidden_width"])
+                    and float(row["lambda"]) == float(network_selection["lambda"])
+                    and int(row["seed"]) == seed
+                ),
+                key=lambda row: int(row["update"]),
+            )
+        if any(not rows for rows in network_rows.values()):
+            raise ValueError(
+                f"Missing selected network seed histories for {dataset_name}"
+            )
+
+    metric_specs = (
+        ("train_objective", "Regularized training objective"),
+        ("validation_cross_entropy", "Unregularized validation cross-entropy"),
+        ("train_error", "Training classification error"),
+        ("validation_error", "Validation classification error"),
+    )
+    sns.set_theme(style="whitegrid", context="notebook")
+    fig, axes = plt.subplots(2, 2, figsize=(14, 9), squeeze=False)
+    network_colors = {0: "#d97706", 1: "#7c3aed", 2: "#059669"}
+
+    for ax, (metric, label) in zip(axes.flat, metric_specs):
+        logistic_updates = np.array([int(row["update"]) for row in logistic_rows])
+        logistic_values = np.array([float(row[metric]) for row in logistic_rows])
+        ax.plot(
+            logistic_updates,
+            logistic_values,
+            color="#1d4ed8",
+            linewidth=2.4,
+            label=f"Logistic λ={_format_lambda(logistic_lambda)}",
+        )
+
+        if network_rows:
+            seed_updates = np.array(
+                [int(row["update"]) for row in network_rows[0]], dtype=int
+            )
+            seed_values = np.stack(
+                [
+                    np.array([float(row[metric]) for row in network_rows[seed]])
+                    for seed in (0, 1, 2)
+                ]
+            )
+            means = np.mean(seed_values, axis=0)
+            sample_stds = np.std(seed_values, axis=0, ddof=1)
+            ax.fill_between(
+                seed_updates,
+                means - sample_stds,
+                means + sample_stds,
+                color="#f97316",
+                alpha=0.16,
+                label="Network mean ± 1 sample SD",
+            )
+            for seed in (0, 1, 2):
+                rows = network_rows[seed]
+                updates = np.array([int(row["update"]) for row in rows])
+                values = np.array([float(row[metric]) for row in rows])
+                ax.plot(
+                    updates,
+                    values,
+                    color=network_colors[seed],
+                    linewidth=1.0,
+                    alpha=0.72,
+                    label=f"Network seed {seed}",
+                )
+            ax.plot(
+                seed_updates,
+                means,
+                color="#c2410c",
+                linewidth=2.4,
+                label="Network seed mean",
+            )
+
+        ax.set_title(label, fontsize=11, weight="bold")
+        ax.set_xlabel("Full-gradient update")
+        ax.set_ylabel(label)
+        ax.set_xlim(left=0, right=max(int(row["update"]) for row in logistic_rows))
+        ax.grid(True, alpha=0.25)
+
+    if network_selection is None:
+        network_description = "No network configuration selected"
+    else:
+        network_description = (
+            f"Network h={network_selection['hidden_width']}, "
+            f"λ={_format_lambda(float(network_selection['lambda']))}, seeds 0–2"
+        )
+    fig.suptitle(
+        f"{dataset_name.capitalize()} training curves: "
+        f"logistic λ={_format_lambda(logistic_lambda)}; {network_description}",
+        fontsize=15,
+        weight="bold",
+        y=0.99,
+    )
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(
+        handles,
+        labels,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.925),
+        ncol=min(len(labels), 6),
+        frameon=True,
+        fontsize=8,
+    )
+    fig.text(
+        0.5,
+        0.025,
+        "The network band is mean ± one sample standard deviation (ddof=1) across seeds at each update. "
+        "The two losses are distinct: regularized training objective vs. unregularized validation BCE.",
+        ha="center",
+        fontsize=8.5,
+        color="#475569",
+    )
+    fig.subplots_adjust(
+        left=0.09, right=0.98, top=0.84, bottom=0.12, hspace=0.32, wspace=0.24
+    )
+    _save_figure(fig, output_path)
+    plt.close(fig)
+
+
 def _plot_network_grid(
     output_path: Path,
     selections: dict[str, dict[str, object] | None],
